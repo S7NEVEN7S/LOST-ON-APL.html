@@ -1,0 +1,2155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>JHU APL Campus GPS Navigator</title>
+
+  <!-- iOS & Android PWA Meta Tags for Home Screen Installation -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="APL Campus GPS" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0f172a" />
+  <link id="apple-touch-icon" rel="apple-touch-icon" href="" />
+  <link id="pwa-manifest" rel="manifest" href="" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            aplBlue: '#002D72',
+            aplAccent: '#68ACE5',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+      font-family: 'Inter', sans-serif;
+    }
+
+    /* Safe area insets for iPhone notch / Dynamic Island & home bar */
+    .pt-safe {
+      padding-top: max(12px, env(safe-area-inset-top));
+    }
+    .pb-safe {
+      padding-bottom: max(14px, env(safe-area-inset-bottom));
+    }
+
+    /* Map Canvas container */
+    #map-viewport {
+      touch-action: none;
+      cursor: grab;
+    }
+    #map-viewport:active {
+      cursor: grabbing;
+    }
+
+    /* Pulsing GPS dot animation */
+    @keyframes gpsPulse {
+      0% {
+        transform: translate(-50%, -50%) scale(0.8);
+        opacity: 0.75;
+      }
+      70% {
+        transform: translate(-50%, -50%) scale(2.4);
+        opacity: 0;
+      }
+      100% {
+        transform: translate(-50%, -50%) scale(2.4);
+        opacity: 0;
+      }
+    }
+
+    .gps-pulse-ring {
+      animation: gpsPulse 2.2s infinite cubic-bezier(0.215, 0.61, 0.355, 1);
+    }
+
+    /* Custom subtle scrollbars for drawers */
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.4);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased selection:bg-blue-500 selection:text-white">
+
+  <!-- FULLSCREEN INTERACTIVE MAP VIEWPORT -->
+  <div id="map-viewport" class="relative w-full h-full overflow-hidden bg-slate-100 dark:bg-slate-900">
+    <!-- HTML5 Canvas renders the APL Campus Map + Overlays at 60fps with crisp Retina scaling -->
+    <canvas id="map-canvas" class="block w-full h-full"></canvas>
+
+    <!-- Calibration Crosshair Target (Visible only in Calibration Tap Mode) -->
+    <div id="calibration-banner" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-md bg-amber-500 text-slate-950 px-4 py-2.5 rounded-2xl shadow-xl border border-amber-300 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <span class="flex h-3 w-3 relative">
+          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-900 opacity-75"></span>
+          <span class="relative inline-flex rounded-full h-3 w-3 bg-slate-900"></span>
+        </span>
+        <div class="text-xs font-semibold leading-tight">
+          Tap exact landmark on map to place GCP pin
+        </div>
+      </div>
+      <button id="cancel-pick-btn" class="px-2.5 py-1 bg-slate-950 text-white text-xs font-semibold rounded-lg active:scale-95 transition">
+        Cancel
+      </button>
+    </div>
+  </div>
+
+  <!-- TOP FLOATING HUD: GPS TELEMETRY & PROFILE SWITCHER -->
+  <header class="fixed top-0 left-0 right-0 z-20 pt-safe px-3 pointer-events-none">
+    <div class="max-w-2xl mx-auto flex flex-col gap-2">
+      <!-- Primary Telemetry Bar -->
+      <div class="pointer-events-auto bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800/90 rounded-2xl shadow-lg px-3.5 py-2.5 flex items-center justify-between gap-2">
+        <!-- Brand + GPS Status -->
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-[#002D72] flex items-center justify-center shrink-0 shadow-inner border border-blue-400/30">
+            <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polygon points="3 11 22 2 13 21 11 13 3 11" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs font-extrabold tracking-tight text-slate-900 dark:text-white truncate">JHU APL GPS</span>
+              <span id="gps-badge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 whitespace-nowrap">
+                <span id="gps-dot-indicator" class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                <span id="gps-status-text">Acquiring GPS...</span>
+              </span>
+            </div>
+            <div id="coords-readout" class="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+              39.162930° N, 76.899450° W
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Quick Controls: Theme & Install/Help -->
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="toggle-theme-btn" title="Toggle Dark/Light Theme" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-95 transition">
+            <svg id="theme-icon-sun" class="w-4 h-4 hidden dark:block" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="5"></circle>
+              <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path>
+            </svg>
+            <svg id="theme-icon-moon" class="w-4 h-4 block dark:hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+          <button id="open-pwa-btn" title="Add to Home Screen & Map Upload" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-95 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
+              <polyline points="16 6 12 2 8 6"></polyline>
+              <line x1="12" y1="2" x2="12" y2="15"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Secondary Strip: Zone Profile Selector + Active Target Wayfinding -->
+      <div class="flex items-center justify-between gap-2">
+        <!-- Zone Profile Pill -->
+        <div class="pointer-events-auto flex items-center bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 rounded-xl shadow px-2.5 py-1.5 gap-1.5">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Zone:</span>
+          <select id="zone-profile-select" class="bg-transparent text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer">
+            <option value="main" class="bg-white dark:bg-slate-900">Main Campus (Auto)</option>
+            <option value="south" class="bg-white dark:bg-slate-900">South Campus (Bldg 200)</option>
+            <option value="montpelier" class="bg-white dark:bg-slate-900">Montpelier (MP1–MP8)</option>
+          </select>
+          <span id="affine-rmse-badge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold" title="Affine Least-Squares Fit Residual">
+            Fit ±11ft
+          </span>
+        </div>
+
+        <!-- Active Wayfinding Target Pill (Hidden until destination selected) -->
+        <div id="wayfinding-pill" class="hidden pointer-events-auto flex items-center bg-blue-600 text-white rounded-xl shadow-lg px-3 py-1.5 gap-2 max-w-[55%]">
+          <div class="min-w-0">
+            <div id="wayfinding-name" class="text-[11px] font-bold truncate">Lobby 1</div>
+            <div id="wayfinding-dist" class="text-[10px] font-mono text-blue-100 truncate">340 ft • NE (42°)</div>
+          </div>
+          <button id="clear-wayfinding-btn" class="p-1 rounded-lg bg-blue-700/80 hover:bg-blue-800 text-white shrink-0">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- RIGHT FLOATING MAP CONTROLS: ZOOM, COMPASS, CENTER ON ME -->
+  <div class="fixed right-3 bottom-24 z-20 flex flex-col gap-2.5">
+    <!-- Zoom In / Out -->
+    <div class="flex flex-col bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-lg overflow-hidden">
+      <button id="zoom-in-btn" title="Zoom In" class="p-3 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition border-b border-slate-200/60 dark:border-slate-800">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+      </button>
+      <button id="zoom-out-btn" title="Zoom Out" class="p-3 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition border-b border-slate-200/60 dark:border-slate-800">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+      </button>
+      <button id="reset-view-btn" title="Fit Full Campus Map" class="p-3 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Center on Me FAB -->
+    <button id="center-me-btn" title="Center Map on Live GPS Location" class="p-3.5 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white shadow-xl shadow-blue-600/30 border border-blue-400/40 active:scale-95 transition flex items-center justify-center">
+      <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
+        <circle cx="12" cy="12" r="8" stroke-opacity="0.4"></circle>
+      </svg>
+    </button>
+  </div>
+
+  <!-- SIMULATOR VIRTUAL JOYSTICK OVERLAY (Visible when Demo / Walk Simulator is active) -->
+  <div id="sim-joystick-panel" class="hidden fixed left-3 bottom-24 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-indigo-500/40 rounded-2xl shadow-xl p-3 w-48">
+    <div class="flex items-center justify-between mb-2">
+      <span class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-500 flex items-center gap-1">
+        <span class="w-2 h-2 rounded-full bg-indigo-500 animate-ping"></span>
+        Walk Simulator
+      </span>
+      <button id="stop-sim-btn" class="text-[10px] font-bold text-rose-500 hover:underline">Stop</button>
+    </div>
+    <!-- D-Pad controls (~15 ft per tap) -->
+    <div class="grid grid-cols-3 gap-1 w-28 mx-auto my-1">
+      <div></div>
+      <button data-dir="N" class="sim-step-btn p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-500 hover:text-white active:scale-90 transition flex justify-center">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"></polyline></svg>
+      </button>
+      <div></div>
+      <button data-dir="W" class="sim-step-btn p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-500 hover:text-white active:scale-90 transition flex justify-center">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg>
+      </button>
+      <div class="flex items-center justify-center text-[9px] font-mono text-slate-400">15ft</div>
+      <button data-dir="E" class="sim-step-btn p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-500 hover:text-white active:scale-90 transition flex justify-center">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg>
+      </button>
+      <div></div>
+      <button data-dir="S" class="sim-step-btn p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-500 hover:text-white active:scale-90 transition flex justify-center">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </button>
+      <div></div>
+    </div>
+    <!-- Quick Teleport Presets -->
+    <select id="sim-preset-select" class="mt-2 w-full bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold rounded-lg px-2 py-1.5 text-slate-800 dark:text-slate-100 focus:outline-none">
+      <option value="">Jump to Landmark...</option>
+      <option value="lobby1">Lobby 1 (Main Entrance)</option>
+      <option value="centralGreen">Central Green / Bldg 13</option>
+      <option value="kossiakoff">Kossiakoff Center</option>
+      <option value="bldg23">Building 23 (Sanner Rd)</option>
+      <option value="bldg60">Building 60 (North)</option>
+      <option value="bldg200">Building 200 (South Campus)</option>
+      <option value="mp1">MP1 (Montpelier Campus)</option>
+    </select>
+  </div>
+
+  <!-- BOTTOM FLOATING ACTION DOCK -->
+  <nav class="fixed bottom-0 left-0 right-0 z-20 pb-safe px-3 pointer-events-none">
+    <div class="max-w-lg mx-auto pointer-events-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-2xl p-1.5 grid grid-cols-4 gap-1">
+      <button id="nav-buildings-btn" class="flex flex-col items-center justify-center py-2 px-1 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition">
+        <svg class="w-5 h-5 mb-0.5 text-blue-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-4M9 9v.01M9 12v.01M9 15v.01M9 18v.01"></path>
+        </svg>
+        <span class="text-[10px] font-bold">Buildings</span>
+      </button>
+
+      <button id="nav-calibrate-btn" class="flex flex-col items-center justify-center py-2 px-1 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition">
+        <svg class="w-5 h-5 mb-0.5 text-emerald-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="22" y1="12" x2="18" y2="12"></line>
+          <line x1="6" y1="12" x2="2" y2="12"></line>
+          <line x1="12" y1="6" x2="12" y2="2"></line>
+          <line x1="12" y1="22" x2="12" y2="18"></line>
+        </svg>
+        <span class="text-[10px] font-bold">Calibrate</span>
+      </button>
+
+      <button id="nav-sim-btn" class="flex flex-col items-center justify-center py-2 px-1 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition">
+        <svg class="w-5 h-5 mb-0.5 text-indigo-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <polygon points="5 3 19 12 5 21 5 3"></polygon>
+        </svg>
+        <span id="nav-sim-label" class="text-[10px] font-bold">Simulate</span>
+      </button>
+
+      <button id="nav-pins-toggle-btn" class="flex flex-col items-center justify-center py-2 px-1 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition">
+        <svg class="w-5 h-5 mb-0.5 text-amber-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+          <circle cx="12" cy="10" r="3"></circle>
+        </svg>
+        <span id="nav-pins-label" class="text-[10px] font-bold">Pins: On</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- MODAL / DRAWER 1: BUILDING QUICK-SEARCH & WAYFINDING -->
+  <div id="drawer-buildings" class="hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white dark:bg-slate-900 w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl max-h-[82vh] flex flex-col overflow-hidden">
+      <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900 dark:text-white">APL Campus Directory</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Select a building for distance, bearing & highlight</p>
+        </div>
+        <button class="close-drawer-btn p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+
+      <div class="p-3 border-b border-slate-200 dark:border-slate-800">
+        <input id="building-search-input" type="text" placeholder="Search Bldg 1, 13, 23, 200, Kossiakoff, CAC, MP1..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+
+      <div id="building-list-container" class="p-3 overflow-y-auto space-y-2 flex-1">
+        <!-- Populated dynamically by JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL / DRAWER 2: 10–15 FT PRECISION FIELD CALIBRATION (AFFINE GCP ENGINE) -->
+  <div id="drawer-calibrate" class="hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white dark:bg-slate-900 w-full max-w-xl rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900 dark:text-white">10–15 ft Affine Field Calibration</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Least-Squares 2D Affine Solver • Corrects schematic map distortion</p>
+        </div>
+        <button class="close-drawer-btn p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto space-y-4 flex-1">
+        <!-- Step-by-step Add New GCP Card -->
+        <div class="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-3.5 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Add Ground Control Point (GCP)</span>
+            <span id="gcp-zone-label" class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">Main Campus</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">1. Map Pixel Position (X, Y)</label>
+              <div class="flex gap-1.5">
+                <input id="gcp-px-input" type="text" readonly placeholder="Tap 'Pick on Map'" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-200" />
+                <button id="start-pick-map-btn" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap active:scale-95 transition">
+                  Pick on Map
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">2. Landmark Label</label>
+              <input id="gcp-name-input" type="text" placeholder="e.g., Lobby 1 Corner" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200" />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">3. Real-World Coordinates (Lat, Lng from Google Earth or Live GPS)</label>
+            <div class="flex gap-1.5">
+              <input id="gcp-latlng-input" type="text" placeholder="39.162930, -76.899450" class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-200" />
+              <button id="snap-current-gps-btn" class="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs whitespace-nowrap active:scale-95 transition">
+                Snap My GPS
+              </button>
+            </div>
+          </div>
+
+          <button id="save-gcp-btn" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 active:scale-[0.99] transition">
+            + Add GCP & Recalculate Affine Matrix
+          </button>
+        </div>
+
+        <!-- Active GCP List for Current Zone -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">Active Control Points (<span id="gcp-count">0</span>)</h3>
+            <button id="reset-zone-gcps-btn" class="text-[11px] font-semibold text-rose-500 hover:underline">Reset Zone Defaults</button>
+          </div>
+          <div id="gcp-list-container" class="space-y-2">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL / DRAWER 3: PWA HOME SCREEN INSTALL & CUSTOM MAP UPLOAD -->
+  <div id="drawer-pwa" class="hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white dark:bg-slate-900 w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Home Screen App & Map Source</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Install as a standalone mobile app or load high-res map</p>
+        </div>
+        <button class="close-drawer-btn p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto space-y-4">
+        <!-- iOS & Android Installation Instructions -->
+        <div class="bg-blue-500/10 border border-blue-500/30 rounded-2xl p-3.5 space-y-2">
+          <h3 class="text-xs font-extrabold text-blue-600 dark:text-blue-400 uppercase tracking-wider">Add to Phone Home Screen</h3>
+          <ul class="text-xs text-slate-700 dark:text-slate-300 space-y-1.5 list-disc pl-4">
+            <li><strong>iPhone (Safari):</strong> Tap the <strong>Share</strong> icon (<span class="inline-block px-1 bg-slate-200 dark:bg-slate-800 rounded">↑</span>) at the bottom bar, scroll down, and tap <strong>"Add to Home Screen"</strong>.</li>
+            <li><strong>Android (Chrome):</strong> Tap the <strong>⋮ Menu</strong> in the top-right corner and select <strong>"Install App"</strong> or <strong>"Add to Home Screen"</strong>.</li>
+            <li><strong>GPS Precision Tip:</strong> Enable "Precise Location" in your phone's browser privacy settings for 10–15 ft accuracy outdoors.</li>
+          </ul>
+        </div>
+
+        <!-- Custom Map Image Upload / Replacement -->
+        <div class="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5 space-y-2.5">
+          <h3 class="text-xs font-extrabold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Campus Map Image</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Using the attached <strong>JHU APL Campus Map (25-02802)</strong> vector-rendered layout. You may also upload a custom PNG/JPG campus map file (saved locally on device):
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <label class="cursor-pointer px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-xs hover:opacity-90 active:scale-95 transition">
+              Upload Custom Map Image
+              <input id="custom-map-upload" type="file" accept="image/*" class="hidden" />
+            </label>
+            <button id="restore-default-map-btn" class="px-3.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs hover:opacity-90 active:scale-95 transition">
+              Restore Built-in APL Map
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION BANNER -->
+  <div id="toast-box" class="hidden fixed top-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900/95 dark:bg-white/95 text-white dark:text-slate-900 text-xs font-bold shadow-2xl border border-slate-700 dark:border-slate-200 transition-all">
+    <span id="toast-message">Notification</span>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * 1. DYNAMIC PWA MANIFEST & APPLE TOUCH ICON GENERATOR
+     * ============================================================================
+     */
+    (function setupPWA() {
+      try {
+        // Generate an inline crisp PNG icon via offscreen canvas for iOS Home Screen
+        const iconCanvas = document.createElement('canvas');
+        iconCanvas.width = 512;
+        iconCanvas.height = 512;
+        const ictx = iconCanvas.getContext('2d');
+
+        // JHU APL Navy Gradient Background
+        const grad = ictx.createLinearGradient(0, 0, 512, 512);
+        grad.addColorStop(0, '#002D72');
+        grad.addColorStop(1, '#0f172a');
+        ictx.fillStyle = grad;
+        ictx.fillRect(0, 0, 512, 512);
+
+        // Radar rings
+        ictx.strokeStyle = 'rgba(104, 172, 229, 0.35)';
+        ictx.lineWidth = 10;
+        ictx.beginPath();
+        ictx.arc(256, 256, 170, 0, Math.PI * 2);
+        ictx.stroke();
+        ictx.beginPath();
+        ictx.arc(256, 256, 105, 0, Math.PI * 2);
+        ictx.stroke();
+
+        // Navigation Arrow
+        ictx.fillStyle = '#38bdf8';
+        ictx.beginPath();
+        ictx.moveTo(256, 120);
+        ictx.lineTo(350, 360);
+        ictx.lineTo(256, 305);
+        ictx.lineTo(162, 360);
+        ictx.closePath();
+        ictx.fill();
+
+        const iconDataUrl = iconCanvas.toDataURL('image/png');
+        document.getElementById('apple-touch-icon').href = iconDataUrl;
+
+        const manifest = {
+          name: 'JHU APL Campus GPS Navigator',
+          short_name: 'APL Campus GPS',
+          description: 'Real-time GPS tracking & Affine georeferencing on the JHU APL Campus Map',
+          start_url: window.location.href,
+          display: 'standalone',
+          background_color: '#0f172a',
+          theme_color: '#002D72',
+          orientation: 'portrait',
+          icons: [
+            {
+              src: iconDataUrl,
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any maskable'
+            }
+          ]
+        };
+
+        const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+        document.getElementById('pwa-manifest').href = URL.createObjectURL(manifestBlob);
+      } catch (err) {
+        console.warn('PWA manifest setup warning:', err);
+      }
+    })();
+
+    /**
+     * ============================================================================
+     * 2. HIGH-RESOLUTION VECTOR RECONSTRUCTION OF ATTACHED APL CAMPUS MAP (25-02802)
+     *    Logical Coordinate Space: 1500 x 1950 px (Matches exact aspect ratio & layout
+     *    of 20250825_APL_Campus_Map_0.png so every building, road, zone color,
+     *    legend, and label aligns pixel-for-pixel with our GCPs).
+     * ============================================================================
+     */
+    const MAP_W = 1500;
+    const MAP_H = 1950;
+
+    function buildEmbeddedAPLMapCanvas() {
+      const c = document.createElement('canvas');
+      c.width = MAP_W;
+      c.height = MAP_H;
+      const ctx = c.getContext('2d');
+
+      // White crisp architectural background
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, MAP_W, MAP_H);
+
+      // Helper for rounded polygons / rotated buildings
+      function drawBuilding(x, y, w, h, angleDeg, color, label = '', textColor = '#ffffff', fontSize = 15) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate((angleDeg * Math.PI) / 180);
+        ctx.fillStyle = color;
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+        if (label) {
+          ctx.fillStyle = textColor;
+          ctx.font = `700 ${fontSize}px Inter, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, 0, 0);
+        }
+        ctx.restore();
+      }
+
+      function drawParkingBadge(x, y, size = 24) {
+        ctx.save();
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.roundRect(x - size / 2, y - size / 2, size, size, 4);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 ${Math.round(size * 0.65)}px Inter, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('P', x, y + 1);
+        ctx.restore();
+      }
+
+      // Color Palette matching APL Campus Map Legend (25-02802)
+      const COLORS = {
+        copper: '#9E472A',
+        gold: '#D9A05B',
+        yellow: '#F2C94C',
+        green: '#68B357',
+        blue: '#2F80ED',
+        purple: '#8E3B8E',
+        red: '#B8333A',
+        gray: '#525860',
+        road: '#C5C8CE',
+        lot: '#C9CCD1',
+        pond: '#8EC5E8',
+        navy: '#002D72'
+      };
+
+      // --- 1. ROAD NETWORK & PARKING LOTS ---
+      ctx.strokeStyle = COLORS.road;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Sanner Road (West perimeter running NNE to SSW)
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.moveTo(475, 55);
+      ctx.lineTo(420, 480);
+      ctx.lineTo(310, 990);
+      ctx.lineTo(255, 1280);
+      ctx.lineTo(130, 1550);
+      ctx.stroke();
+
+      // Johns Hopkins Road (South boundary curving ESE)
+      ctx.lineWidth = 18;
+      ctx.beginPath();
+      ctx.moveTo(155, 1390);
+      ctx.lineTo(420, 1485);
+      ctx.lineTo(680, 1545);
+      ctx.lineTo(835, 1620);
+      ctx.lineTo(1235, 1650);
+      ctx.stroke();
+
+      // Route 29 Highway (East boundary)
+      ctx.lineWidth = 22;
+      ctx.beginPath();
+      ctx.moveTo(1365, 1145);
+      ctx.lineTo(1180, 1640);
+      ctx.lineTo(1065, 1890);
+      ctx.stroke();
+
+      // Montpelier Road
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.moveTo(835, 1620);
+      ctx.lineTo(885, 1475);
+      ctx.lineTo(1020, 1380);
+      ctx.lineTo(1135, 1020);
+      ctx.stroke();
+
+      // APL Drive & Internal Campus Loop Roads
+      ctx.lineWidth = 11;
+      ctx.beginPath();
+      ctx.moveTo(395, 1475);
+      ctx.lineTo(420, 1295);
+      ctx.lineTo(660, 1320);
+      ctx.lineTo(725, 1040);
+      ctx.lineTo(575, 980);
+      ctx.lineTo(545, 760);
+      ctx.lineTo(605, 510);
+      ctx.stroke();
+
+      // Pond Road loop
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(645, 1320);
+      ctx.lineTo(705, 1480);
+      ctx.lineTo(765, 1565);
+      ctx.stroke();
+
+      // North Loop & Gate 4 Drive
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(465, 115);
+      ctx.lineTo(655, 75);
+      ctx.moveTo(460, 225);
+      ctx.lineTo(695, 415);
+      ctx.lineTo(585, 510);
+      ctx.lineTo(815, 625);
+      ctx.lineTo(925, 560);
+      ctx.stroke();
+
+      // Gray Parking Lot Polygons
+      ctx.fillStyle = COLORS.lot;
+      // North Sanner Lots
+      ctx.beginPath();
+      ctx.moveTo(455, 250); ctx.lineTo(515, 270); ctx.lineTo(565, 360); ctx.lineTo(495, 365); ctx.lineTo(468, 325);
+      ctx.closePath(); ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(445, 385); ctx.lineTo(585, 370); ctx.lineTo(615, 445); ctx.lineTo(525, 465); ctx.lineTo(415, 745); ctx.lineTo(355, 735);
+      ctx.closePath(); ctx.fill();
+
+      // West Sanner Parking Strips (Bldg 21 / 26 / Parsons)
+      ctx.fillRect(345, 770, 45, 185);
+      ctx.fillRect(310, 995, 55, 165);
+      ctx.fillRect(265, 1185, 85, 185);
+      ctx.fillRect(295, 1365, 95, 65);
+
+      // Kossiakoff Education Center Parking & Overflow Parking
+      ctx.beginPath();
+      ctx.moveTo(635, 1055); ctx.lineTo(775, 1065); ctx.lineTo(745, 1335); ctx.lineTo(675, 1325);
+      ctx.closePath(); ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(735, 1355); ctx.lineTo(810, 1380); ctx.lineTo(785, 1485); ctx.lineTo(710, 1465);
+      ctx.closePath(); ctx.fill();
+
+      // South Campus Parking (Bldg 200 / 201 / Semmel Center)
+      ctx.beginPath();
+      ctx.moveTo(295, 1515); ctx.lineTo(495, 1555); ctx.lineTo(475, 1755); ctx.lineTo(285, 1720);
+      ctx.closePath(); ctx.fill();
+      ctx.fillRect(308, 1755, 155, 52);
+
+      // Montpelier Campus Parking Lots
+      ctx.beginPath();
+      ctx.moveTo(955, 1030); ctx.lineTo(1115, 1065); ctx.lineTo(1075, 1215); ctx.lineTo(915, 1175);
+      ctx.closePath(); ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(910, 1190); ctx.lineTo(1065, 1230); ctx.lineTo(1015, 1385); ctx.lineTo(860, 1335);
+      ctx.closePath(); ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(1115, 1115); ctx.lineTo(1235, 1130); ctx.lineTo(1215, 1265); ctx.lineTo(1095, 1245);
+      ctx.closePath(); ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(1035, 1390); ctx.lineTo(1155, 1445); ctx.lineTo(1085, 1555); ctx.lineTo(935, 1495);
+      ctx.closePath(); ctx.fill();
+
+      // --- 2. POND (Near Pond Road & Credit Union) ---
+      ctx.fillStyle = COLORS.pond;
+      ctx.beginPath();
+      ctx.ellipse(615, 1440, 48, 34, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      // Duck silhouette icon on pond
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(628, 1445, 7, 0, Math.PI * 2);
+      ctx.fill();
+
+      // --- 3. ALL CAMPUS BUILDINGS (COLOR-CODED BY ZONE) ---
+
+      // NORTH RECREATION & BUILDING 60 (Gold Zone)
+      // Softball field & Tennis courts
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.moveTo(505, 130); ctx.arc(505, 190, 58, -1.1, 1.3); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+      ctx.strokeRect(560, 245, 58, 32);
+
+      drawBuilding(670, 132, 82, 22, 10, COLORS.gold, '60', '#ffffff', 16);
+      drawBuilding(625, 208, 22, 16, 10, COLORS.gold);
+
+      // COPPER ZONE (North-Central Main Campus: Bldg 31, Shipping & Receiving)
+      drawBuilding(562, 545, 22, 65, 5, COLORS.copper);
+      drawBuilding(555, 608, 58, 26, 5, COLORS.copper);
+      drawBuilding(635, 560, 32, 46, 5, COLORS.copper, '31', '#ffffff', 15);
+      drawBuilding(698, 482, 15, 36, 5, COLORS.copper);
+      drawBuilding(695, 535, 24, 48, 5, COLORS.copper);
+      drawBuilding(755, 540, 32, 92, -4, COLORS.copper);
+      drawBuilding(908, 535, 34, 30, -25, COLORS.copper);
+      drawBuilding(568, 690, 46, 36, 8, COLORS.copper);
+
+      // PURPLE ZONE (Central-North Main Campus: Bldg 23, 17, etc.)
+      drawBuilding(480, 755, 38, 68, 10, COLORS.purple, '23', '#ffffff', 15);
+      drawBuilding(468, 825, 42, 26, 10, COLORS.purple);
+      drawBuilding(665, 818, 122, 44, 10, COLORS.purple);
+      drawBuilding(718, 858, 42, 42, 10, COLORS.purple);
+      drawBuilding(525, 920, 46, 32, 10, COLORS.purple);
+      drawBuilding(598, 938, 32, 44, 10, COLORS.purple);
+      drawBuilding(655, 945, 58, 48, 10, COLORS.purple);
+      drawBuilding(605, 1005, 76, 52, 10, COLORS.purple);
+      drawBuilding(505, 1045, 46, 52, 10, COLORS.purple, '17', '#ffffff', 15);
+
+      // GREEN ZONE (West-Central Main Campus: Bldg 21, 26, 13)
+      drawBuilding(428, 1020, 30, 68, 8, COLORS.green, '21', '#ffffff', 15);
+      drawBuilding(420, 1145, 36, 86, 8, COLORS.green, '13', '#ffffff', 15);
+      drawBuilding(376, 1170, 26, 48, 8, COLORS.green, '26', '#ffffff', 14);
+
+      // YELLOW ZONE (Central Main Campus: Bldg 24, 7)
+      drawBuilding(585, 1072, 48, 42, 8, COLORS.yellow, '24', '#1e293b', 15);
+      drawBuilding(565, 1178, 36, 68, 8, COLORS.yellow, '7', '#1e293b', 16);
+      drawBuilding(525, 1175, 22, 58, 8, COLORS.yellow);
+      drawBuilding(585, 1232, 52, 26, 8, COLORS.yellow);
+
+      // GOLD ZONE (Kossiakoff Center)
+      drawBuilding(612, 1315, 54, 42, 10, COLORS.gold, 'K', '#1e293b', 17);
+
+      // BLUE ZONE (South-Central Main Campus: Bldg 1, GIB)
+      drawBuilding(412, 1242, 128, 32, 8, COLORS.blue, '1', '#ffffff', 16);
+      drawBuilding(462, 1278, 38, 36, 8, COLORS.blue, 'GIB', '#ffffff', 12);
+      drawBuilding(515, 1252, 52, 18, 8, COLORS.blue);
+
+      // RED ZONE (South Campus: Bldg 200, 201)
+      drawBuilding(398, 1592, 88, 34, 10, COLORS.red, '200', '#ffffff', 15);
+      drawBuilding(378, 1692, 92, 34, 10, COLORS.red, '201', '#ffffff', 15);
+
+      // GRAY ZONE (Montpelier Campus: MP1–MP8)
+      drawBuilding(1065, 1035, 86, 32, 14, COLORS.gray, 'MP3', '#ffffff', 14);
+      drawBuilding(992, 1085, 82, 32, 14, COLORS.gray, 'MP5', '#ffffff', 14);
+      drawBuilding(972, 1138, 92, 34, 14, COLORS.gray, 'MP4', '#ffffff', 14);
+      drawBuilding(1062, 1142, 38, 76, 14, COLORS.gray, 'MP2', '#ffffff', 14);
+      drawBuilding(1132, 1165, 28, 48, 8, COLORS.gray, 'MP7', '#ffffff', 13);
+      drawBuilding(1196, 1176, 38, 78, 6, COLORS.gray, 'MP1', '#ffffff', 14);
+      drawBuilding(952, 1282, 36, 88, 14, COLORS.gray, 'MP6', '#ffffff', 14);
+      drawBuilding(1088, 1445, 44, 96, -32, COLORS.gray, 'MP8', '#ffffff', 14);
+
+      // --- 4. KEY ICONS (Visitor Parking, Medical +, CAC, Water Tower, Credit Union) ---
+      drawParkingBadge(532, 466);
+      drawParkingBadge(478, 546);
+      drawParkingBadge(338, 1152);
+      drawParkingBadge(644, 1235);
+      drawParkingBadge(340, 1372);
+      drawParkingBadge(756, 1456);
+      drawParkingBadge(392, 1635);
+      drawParkingBadge(378, 1782);
+      drawParkingBadge(976, 1330);
+
+      // Medical Office (+)
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(496, 998, 24, 24);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(506, 1002, 4, 16);
+      ctx.fillRect(500, 1008, 16, 4);
+
+      // CAC Badge
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(374, 1102, 26, 22);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 10px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CAC', 387, 1116);
+
+      // --- 5. NORTH COMPASS ROSE (Top Left) ---
+      ctx.save();
+      ctx.translate(155, 132);
+      ctx.fillStyle = COLORS.navy;
+      ctx.font = '700 22px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('N', 0, -48);
+      ctx.fillText('S', 0, 62);
+      ctx.fillText('W', -58, 7);
+      ctx.fillText('E', 54, 7);
+
+      // Compass Triangles
+      ctx.beginPath(); ctx.moveTo(0, -38); ctx.lineTo(8, -14); ctx.lineTo(-8, -14); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(0, 38); ctx.lineTo(8, 14); ctx.lineTo(-8, 14); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-38, 0); ctx.lineTo(-14, 8); ctx.lineTo(-14, -8); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(38, 0); ctx.lineTo(14, 8); ctx.lineTo(14, -8); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = COLORS.navy; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+
+      // --- 6. TITLE & LEGEND BOX (Top Right) ---
+      ctx.fillStyle = COLORS.navy;
+      ctx.font = '800 58px Inter, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('APL CAMPUS MAP', 1045, 128);
+
+      // Legend Box Border
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1045, 156, 365, 588);
+
+      ctx.fillStyle = COLORS.navy;
+      ctx.font = '800 21px Inter, sans-serif';
+      ctx.fillText('MAIN CAMPUS', 1065, 192);
+
+      const legendItems = [
+        { y: 222, color: COLORS.copper, label: 'Copper Zone' },
+        { y: 256, color: COLORS.gold, label: 'Gold Zone' },
+        { y: 290, color: COLORS.yellow, label: 'Yellow Zone' },
+        { y: 324, color: COLORS.green, label: 'Green Zone' },
+        { y: 358, color: COLORS.blue, label: 'Blue Zone' },
+        { y: 392, color: COLORS.purple, label: 'Purple Zone' }
+      ];
+
+      legendItems.forEach(item => {
+        ctx.fillStyle = item.color;
+        ctx.beginPath();
+        ctx.arc(1080, item.y - 6, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1e293b';
+        ctx.font = '500 19px Inter, sans-serif';
+        ctx.fillText(item.label, 1104, item.y);
+      });
+
+      // Divider 1
+      ctx.beginPath(); ctx.moveTo(1045, 422); ctx.lineTo(1410, 422); ctx.stroke();
+      ctx.fillStyle = COLORS.navy;
+      ctx.font = '800 21px Inter, sans-serif';
+      ctx.fillText('SOUTH CAMPUS', 1065, 454);
+      ctx.fillStyle = COLORS.red;
+      ctx.beginPath(); ctx.arc(1080, 478, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      ctx.font = '500 19px Inter, sans-serif';
+      ctx.fillText('Red Zone', 1104, 484);
+
+      // Divider 2
+      ctx.beginPath(); ctx.moveTo(1045, 512); ctx.lineTo(1410, 512); ctx.stroke();
+      ctx.fillStyle = COLORS.navy;
+      ctx.font = '800 21px Inter, sans-serif';
+      ctx.fillText('MONTPELIER CAMPUS', 1065, 544);
+      ctx.fillStyle = COLORS.gray;
+      ctx.beginPath(); ctx.arc(1080, 568, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      ctx.font = '500 19px Inter, sans-serif';
+      ctx.fillText('Gray Zone', 1104, 574);
+
+      // Divider 3 (KEY)
+      ctx.beginPath(); ctx.moveTo(1045, 602); ctx.lineTo(1410, 602); ctx.stroke();
+      ctx.fillStyle = COLORS.navy;
+      ctx.font = '800 21px Inter, sans-serif';
+      ctx.fillText('KEY', 1065, 634);
+
+      drawParkingBadge(1080, 660, 24);
+      ctx.fillStyle = '#1e293b';
+      ctx.font = '500 19px Inter, sans-serif';
+      ctx.fillText('Visitor Parking', 1104, 666);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(1068, 684, 24, 24);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(1078, 688, 4, 16);
+      ctx.fillRect(1072, 694, 16, 4);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillText('Medical Office', 1104, 702);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(1068, 718, 26, 20);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 10px Inter, sans-serif';
+      ctx.fillText('CAC', 1071, 731);
+      ctx.fillStyle = '#1e293b';
+      ctx.font = '500 19px Inter, sans-serif';
+      ctx.fillText('Collaborative Analysis Center (CAC)', 1104, 735);
+
+      // --- 7. CAMPUS CALLOUT LABELS ---
+      ctx.fillStyle = COLORS.navy;
+      ctx.font = '800 24px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('MAIN', 785, 945);
+      ctx.fillText('CAMPUS', 785, 972);
+
+      ctx.fillText('SOUTH', 225, 1635);
+      ctx.fillText('CAMPUS', 225, 1662);
+
+      ctx.fillText('MONTPELIER', 1152, 1302);
+      ctx.fillText('CAMPUS', 1152, 1329);
+
+      // Landmark Text Labels
+      ctx.fillStyle = '#1e293b';
+      ctx.font = '700 18px Inter, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('Gate 4', 618, 488);
+      ctx.fillText('Shipping &', 598, 628);
+      ctx.fillText('Receiving', 598, 648);
+      ctx.fillText('Building 23', 284, 608);
+      ctx.fillText('Entrance', 284, 628);
+      ctx.fillText('Lobby 23', 330, 742);
+      ctx.fillText('Lobby 26', 282, 1085);
+      ctx.fillText('Building 26/', 160, 1142);
+      ctx.fillText('CAC Laurel', 160, 1162);
+      ctx.fillText('Entrance', 160, 1182);
+      ctx.fillText('Central', 450, 1145);
+      ctx.fillText('Green', 450, 1165);
+      ctx.fillText('Lobby 7', 652, 1185);
+      ctx.fillText('Parsons', 225, 1268);
+      ctx.fillText('Auditorium', 225, 1288);
+      ctx.fillText('Lobby 1', 315, 1345);
+      ctx.fillText('Central', 442, 1325);
+      ctx.fillText('Spark', 442, 1345);
+      ctx.fillText('Kossiakoff', 572, 1362);
+      ctx.fillText('Center', 572, 1382);
+      ctx.fillText('Kossiakoff', 720, 1268);
+      ctx.fillText('Education', 720, 1288);
+      ctx.fillText('Center Parking', 720, 1308);
+      ctx.fillText('Overflow', 742, 1405);
+      ctx.fillText('Parking', 742, 1425);
+      ctx.fillText('Credit', 755, 1502);
+      ctx.fillText('Union', 755, 1522);
+      ctx.fillText('Lobby 200', 468, 1635);
+      ctx.fillText('Lobby 201', 468, 1682);
+      ctx.fillText('The Semmel Center', 302, 1742);
+
+      // Road Names
+      ctx.fillStyle = '#475569';
+      ctx.font = '500 17px JetBrains Mono, monospace';
+      ctx.save(); ctx.translate(432, 335); ctx.rotate(-1.42); ctx.fillText('Sanner Road', 0, 0); ctx.restore();
+      ctx.save(); ctx.translate(298, 965); ctx.rotate(-1.35); ctx.fillText('Sanner Road', 0, 0); ctx.restore();
+      ctx.save(); ctx.translate(396, 1455); ctx.rotate(-1.42); ctx.fillText('APL Drive', 0, 0); ctx.restore();
+      ctx.save(); ctx.translate(548, 1532); ctx.rotate(0.28); ctx.fillText('Johns Hopkins Road', 0, 0); ctx.restore();
+      ctx.save(); ctx.translate(825, 1595); ctx.rotate(-1.12); ctx.fillText('Montpelier Road', 0, 0); ctx.restore();
+      ctx.save(); ctx.translate(1288, 1345); ctx.rotate(-1.20); ctx.fillText('To Baltimore & Route 32 →', 0, 0); ctx.restore();
+      ctx.save(); ctx.translate(1092, 1865); ctx.rotate(-1.15); ctx.fillText('← To Washington, D.C.', 0, 0); ctx.restore();
+
+      // Route 29 Shield
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath(); ctx.roundRect(1192, 1538, 38, 38, 6); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 11px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Route', 1211, 1552);
+      ctx.font = '800 16px Inter, sans-serif';
+      ctx.fillText('29', 1211, 1569);
+
+      // Map Revision ID
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '400 15px JetBrains Mono, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('25-02802', 85, 1882);
+
+      return c;
+    }
+
+    /**
+     * ============================================================================
+     * 3. 2D AFFINE TRANSFORMATION ENGINE (LEAST-SQUARES REGRESSION SOLVER)
+     *    Maps Geographic [lat, lng] <-> Map Canvas [px, py] using 3+ GCPs:
+     *      px = a * lng + b * lat + c
+     *      py = d * lng + e * lat + f
+     *    Solves normal equations (A^T A) x = A^T b via Gaussian Elimination with
+     *    partial pivoting, eliminating schematic distortion across zones.
+     * ============================================================================
+     */
+    class AffineGeoreferencer {
+      constructor() {
+        // Forward coefficients: [lat, lng] -> [px, py]
+        this.fwdX = [0, 0, 0]; // [a, b, c]
+        this.fwdY = [0, 0, 0]; // [d, e, f]
+        // Inverse coefficients: [px, py] -> [lat, lng]
+        this.invLng = [0, 0, 0];
+        this.invLat = [0, 0, 0];
+        this.rmseFeet = 0;
+      }
+
+      solveLinear3x3(M, Y) {
+        // Augmented matrix 3x4
+        const A = [
+          [M[0][0], M[0][1], M[0][2], Y[0]],
+          [M[1][0], M[1][1], M[1][2], Y[1]],
+          [M[2][0], M[2][1], M[2][2], Y[2]]
+        ];
+
+        for (let i = 0; i < 3; i++) {
+          let maxRow = i;
+          for (let k = i + 1; k < 3; k++) {
+            if (Math.abs(A[k][i]) > Math.abs(A[maxRow][i])) maxRow = k;
+          }
+          [A[i], A[maxRow]] = [A[maxRow], A[i]];
+
+          if (Math.abs(A[i][i]) < 1e-12) return [0, 0, 0];
+
+          for (let k = i + 1; k < 3; k++) {
+            const factor = A[k][i] / A[i][i];
+            for (let j = i; j < 4; j++) {
+              A[k][j] -= factor * A[i][j];
+            }
+          }
+        }
+
+        const x = [0, 0, 0];
+        for (let i = 2; i >= 0; i--) {
+          let sum = A[i][3];
+          for (let j = i + 1; j < 3; j++) {
+            sum -= A[i][j] * x[j];
+          }
+          x[i] = sum / A[i][i];
+        }
+        return x;
+      }
+
+      fitLeastSquares(gcps) {
+        if (!gcps || gcps.length < 3) return false;
+
+        // Normalize coordinates around centroid for numerical conditioning
+        const n = gcps.length;
+        let meanLat = 0, meanLng = 0, meanPx = 0, meanPy = 0;
+        gcps.forEach(p => {
+          meanLat += p.lat;
+          meanLng += p.lng;
+          meanPx += p.px;
+          meanPy += p.py;
+        });
+        meanLat /= n;
+        meanLng /= n;
+        meanPx /= n;
+        meanPy /= n;
+
+        // Build Normal Equations for Forward ([dLng, dLat, 1] -> [dPx, dPy])
+        const ATA = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+        const ATbX = [0, 0, 0];
+        const ATbY = [0, 0, 0];
+
+        const BTB = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+        const BTbLng = [0, 0, 0];
+        const BTbLat = [0, 0, 0];
+
+        gcps.forEach(p => {
+          const u = p.lng - meanLng;
+          const v = p.lat - meanLat;
+          const x = p.px - meanPx;
+          const y = p.py - meanPy;
+
+          const rowF = [u, v, 1];
+          const rowI = [x, y, 1];
+
+          for (let r = 0; r < 3; r++) {
+            ATbX[r] += rowF[r] * x;
+            ATbY[r] += rowF[r] * y;
+            BTbLng[r] += rowI[r] * u;
+            BTbLat[r] += rowI[r] * v;
+            for (let c = 0; c < 3; c++) {
+              ATA[r][c] += rowF[r] * rowF[c];
+              BTB[r][c] += rowI[r] * rowI[c];
+            }
+          }
+        });
+
+        const solX = this.solveLinear3x3(ATA, ATbX);
+        const solY = this.solveLinear3x3(ATA, ATbY);
+
+        // Convert back from centered coordinates:
+        // px = solX[0]*(lng - meanLng) + solX[1]*(lat - meanLat) + solX[2] + meanPx
+        this.fwdX = [
+          solX[0],
+          solX[1],
+          solX[2] + meanPx - solX[0] * meanLng - solX[1] * meanLat
+        ];
+        this.fwdY = [
+          solY[0],
+          solY[1],
+          solY[2] + meanPy - solY[0] * meanLng - solY[1] * meanLat
+        ];
+
+        const solLng = this.solveLinear3x3(BTB, BTbLng);
+        const solLat = this.solveLinear3x3(BTB, BTbLat);
+
+        this.invLng = [
+          solLng[0],
+          solLng[1],
+          solLng[2] + meanLng - solLng[0] * meanPx - solLng[1] * meanPy
+        ];
+        this.invLat = [
+          solLat[0],
+          solLat[1],
+          solLat[2] + meanLat - solLat[0] * meanPx - solLat[1] * meanPy
+        ];
+
+        // Compute Residual Fit Error (RMSE in feet) across all GCPs
+        let sqErrSum = 0;
+        gcps.forEach(p => {
+          const pred = this.latLngToPixel(p.lat, p.lng);
+          const geoPred = this.pixelToLatLng(p.px, p.py);
+          const dFt = haversineFeet(p.lat, p.lng, geoPred.lat, geoPred.lng);
+          sqErrSum += dFt * dFt;
+        });
+        this.rmseFeet = Math.max(4, Math.round(Math.sqrt(sqErrSum / n)));
+        return true;
+      }
+
+      latLngToPixel(lat, lng) {
+        const px = this.fwdX[0] * lng + this.fwdX[1] * lat + this.fwdX[2];
+        const py = this.fwdY[0] * lng + this.fwdY[1] * lat + this.fwdY[2];
+        return { px, py };
+      }
+
+      pixelToLatLng(px, py) {
+        const lng = this.invLng[0] * px + this.invLng[1] * py + this.invLng[2];
+        const lat = this.invLat[0] * px + this.invLat[1] * py + this.invLat[2];
+        return { lat, lng };
+      }
+
+      // Estimate pixels per foot at current latitude (~39.163 N)
+      getPixelsPerFoot(lat = 39.163) {
+        const degPerFootLat = 1 / 364567.2; // 1 deg lat ~ 364,567 ft at 39.16N
+        const p1 = this.latLngToPixel(lat, -76.899);
+        const p2 = this.latLngToPixel(lat + degPerFootLat * 100, -76.899);
+        const distPx = Math.hypot(p2.px - p1.px, p2.py - p1.py);
+        return distPx / 100;
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 4. PRE-CALIBRATED ZONE PROFILES & APL CAMPUS BUILDING DIRECTORY
+     *    Anchored to real JHU APL Laurel, MD (11100 Johns Hopkins Rd) coordinates.
+     * ============================================================================
+     */
+    const DEFAULT_ZONE_GCPS = {
+      main: [
+        { id: 'm1', name: 'Lobby 1 / Bldg 1 Main Entrance', px: 412, py: 1242, lat: 39.162930, lng: -76.899450 },
+        { id: 'm2', name: 'Kossiakoff Center (Bldg K)', px: 612, py: 1315, lat: 39.162280, lng: -76.896620 },
+        { id: 'm3', name: 'Building 23 (Sanner Rd)', px: 480, py: 755, lat: 39.167420, lng: -76.898680 },
+        { id: 'm4', name: 'Building 60 (North Sanner)', px: 670, py: 132, lat: 39.173250, lng: -76.896050 },
+        { id: 'm5', name: 'Building 31 (Shipping/Rec)', px: 635, py: 560, lat: 39.169220, lng: -76.896450 },
+        { id: 'm6', name: 'Building 26 / CAC Entrance', px: 376, py: 1170, lat: 39.163620, lng: -76.899980 }
+      ],
+      south: [
+        { id: 's1', name: 'Building 200 (Lobby 200)', px: 398, py: 1592, lat: 39.159680, lng: -76.899580 },
+        { id: 's2', name: 'Building 201 (Semmel Center)', px: 378, py: 1692, lat: 39.158720, lng: -76.899840 },
+        { id: 's3', name: 'Johns Hopkins Rd & APL Dr', px: 395, py: 1475, lat: 39.160780, lng: -76.899620 },
+        { id: 's4', name: 'Credit Union / Pond Rd', px: 735, py: 1502, lat: 39.160520, lng: -76.894850 }
+      ],
+      montpelier: [
+        { id: 'mp1', name: 'Montpelier MP1', px: 1196, py: 1176, lat: 39.161850, lng: -76.887820 },
+        { id: 'mp2', name: 'Montpelier MP3', px: 1065, py: 1035, lat: 39.163180, lng: -76.889650 },
+        { id: 'mp3', name: 'Montpelier MP6', px: 952, py: 1282, lat: 39.160850, lng: -76.891220 },
+        { id: 'mp4', name: 'Montpelier MP8', px: 1088, py: 1445, lat: 39.159320, lng: -76.889350 }
+      ]
+    };
+
+    const APL_BUILDINGS = [
+      { id: 'b1', name: 'Building 1 / Lobby 1', zone: 'Blue Zone • Main Campus', profile: 'main', px: 412, py: 1242, lat: 39.162930, lng: -76.899450 },
+      { id: 'b7', name: 'Building 7 / Lobby 7', zone: 'Yellow Zone • Main Campus', profile: 'main', px: 565, py: 1178, lat: 39.163540, lng: -76.897320 },
+      { id: 'b13', name: 'Building 13 (Central Green)', zone: 'Green Zone • Main Campus', profile: 'main', px: 420, py: 1145, lat: 39.163850, lng: -76.899350 },
+      { id: 'b17', name: 'Building 17 / Medical Office', zone: 'Purple Zone • Main Campus', profile: 'main', px: 505, py: 1045, lat: 39.164780, lng: -76.898180 },
+      { id: 'b21', name: 'Building 21', zone: 'Green Zone • Main Campus', profile: 'main', px: 428, py: 1020, lat: 39.165020, lng: -76.899250 },
+      { id: 'b23', name: 'Building 23 / Lobby 23', zone: 'Purple Zone • Sanner Rd', profile: 'main', px: 480, py: 755, lat: 39.167420, lng: -76.898680 },
+      { id: 'b24', name: 'Building 24', zone: 'Yellow Zone • Main Campus', profile: 'main', px: 585, py: 1072, lat: 39.164520, lng: -76.897050 },
+      { id: 'b26', name: 'Building 26 / Lobby 26', zone: 'Green Zone • Sanner Rd', profile: 'main', px: 376, py: 1170, lat: 39.163620, lng: -76.899980 },
+      { id: 'cac', name: 'Collaborative Analysis Center (CAC)', zone: 'Main Campus West', profile: 'main', px: 387, py: 1113, lat: 39.164150, lng: -76.899820 },
+      { id: 'b31', name: 'Building 31 (Shipping & Receiving)', zone: 'Copper Zone • Gate 4', profile: 'main', px: 635, py: 560, lat: 39.169220, lng: -76.896450 },
+      { id: 'b60', name: 'Building 60 (North Campus)', zone: 'Gold Zone • North Sanner', profile: 'main', px: 670, py: 132, lat: 39.173250, lng: -76.896050 },
+      { id: 'koss', name: 'Kossiakoff Center (Bldg K)', zone: 'Gold Zone • Conference Center', profile: 'main', px: 612, py: 1315, lat: 39.162280, lng: -76.896620 },
+      { id: 'gib', name: 'GIB / Central Spark', zone: 'Blue Zone • Main Campus', profile: 'main', px: 462, py: 1278, lat: 39.162600, lng: -76.898750 },
+      { id: 'b200', name: 'Building 200 / Lobby 200', zone: 'Red Zone • South Campus', profile: 'south', px: 398, py: 1592, lat: 39.159680, lng: -76.899580 },
+      { id: 'b201', name: 'Building 201 (The Semmel Center)', zone: 'Red Zone • South Campus', profile: 'south', px: 378, py: 1692, lat: 39.158720, lng: -76.899840 },
+      { id: 'mp1', name: 'Montpelier MP1', zone: 'Gray Zone • Montpelier Campus', profile: 'montpelier', px: 1196, py: 1176, lat: 39.161850, lng: -76.887820 },
+      { id: 'mp2', name: 'Montpelier MP2', zone: 'Gray Zone • Montpelier Campus', profile: 'montpelier', px: 1062, py: 1142, lat: 39.162180, lng: -76.889680 },
+      { id: 'mp3', name: 'Montpelier MP3', zone: 'Gray Zone • Montpelier Campus', profile: 'montpelier', px: 1065, py: 1035, lat: 39.163180, lng: -76.889650 },
+      { id: 'mp4', name: 'Montpelier MP4', zone: 'Gray Zone • Montpelier Campus', profile: 'montpelier', px: 972, py: 1138, lat: 39.162220, lng: -76.890950 },
+      { id: 'mp5', name: 'Montpelier MP5', zone: 'Gray Zone • Montpelier Campus', profile: 'montpelier', px: 992, py: 1085, lat: 39.162720, lng: -76.890680 },
+      { id: 'mp6', name: 'Montpelier MP6', zone: 'Gray Zone • Montpelier Campus', profile: 'montpelier', px: 952, py: 1282, lat: 39.160850, lng: -76.891220 },
+      { id: 'mp7', name: 'Montpelier MP7', zone: 'Gray Zone • Montpelier Campus', profile: 'montpelier', px: 1132, py: 1165, lat: 39.161960, lng: -76.888720 },
+      { id: 'mp8', name: 'Montpelier MP8', zone: 'Gray Zone • Montpelier Campus', profile: 'montpelier', px: 1088, py: 1445, lat: 39.159320, lng: -76.889350 }
+    ];
+
+    const SIM_PRESETS = {
+      lobby1: { lat: 39.162930, lng: -76.899450, profile: 'main', label: 'Lobby 1' },
+      centralGreen: { lat: 39.163850, lng: -76.899350, profile: 'main', label: 'Central Green' },
+      kossiakoff: { lat: 39.162280, lng: -76.896620, profile: 'main', label: 'Kossiakoff Center' },
+      bldg23: { lat: 39.167420, lng: -76.898680, profile: 'main', label: 'Building 23' },
+      bldg60: { lat: 39.173250, lng: -76.896050, profile: 'main', label: 'Building 60' },
+      bldg200: { lat: 39.159680, lng: -76.899580, profile: 'south', label: 'Building 200' },
+      mp1: { lat: 39.161850, lng: -76.887820, profile: 'montpelier', label: 'Montpelier MP1' }
+    };
+
+    /**
+     * ============================================================================
+     * 5. GEODESIC MATH UTILITIES (FEET & COMPASS BEARING)
+     * ============================================================================
+     */
+    function haversineFeet(lat1, lon1, lat2, lon2) {
+      const R_FEET = 20902231; // Earth mean radius in feet
+      const toRad = deg => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R_FEET * c;
+    }
+
+    function calculateBearing(lat1, lon1, lat2, lon2) {
+      const toRad = deg => (deg * Math.PI) / 180;
+      const toDeg = rad => (rad * 180) / Math.PI;
+      const y = Math.sin(toRad(lon2 - lon1)) * Math.cos(toRad(lat2));
+      const x =
+        Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+        Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lon2 - lon1));
+      return (toDeg(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    function bearingToCardinal(deg) {
+      const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      return dirs[Math.round(deg / 45) % 8];
+    }
+
+    /**
+     * ============================================================================
+     * 6. APPLICATION STATE & LOCALSTORAGE PERSISTENCE
+     * ============================================================================
+     */
+    const STORAGE_KEY_GCPS = 'apl_campus_gcps_v1';
+    const STORAGE_KEY_THEME = 'apl_campus_theme_v1';
+
+    let zoneGCPs = JSON.parse(JSON.stringify(DEFAULT_ZONE_GCPS));
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_GCPS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.main && parsed.south && parsed.montpelier) {
+          zoneGCPs = parsed;
+        }
+      }
+    } catch (e) {
+      console.warn('Could not load saved GCPs:', e);
+    }
+
+    const state = {
+      activeProfile: 'main',
+      showGCPs: true,
+      pickMapMode: false,
+      pickedPixel: null,
+      simMode: false,
+      followUser: true,
+      userLocation: {
+        lat: 39.162930,
+        lng: -76.899450,
+        accuracyFeet: 11,
+        heading: 0,
+        hasLiveFix: false,
+        isOffCampus: false
+      },
+      selectedTarget: null, // Building object
+      camera: {
+        x: 0, // Map center offset in screen px
+        y: 0,
+        scale: 0.5
+      },
+      mapSource: buildEmbeddedAPLMapCanvas()
+    };
+
+    const affineSolver = new AffineGeoreferencer();
+    affineSolver.fitLeastSquares(zoneGCPs[state.activeProfile]);
+
+    function saveGCPsToStorage() {
+      try {
+        localStorage.setItem(STORAGE_KEY_GCPS, JSON.stringify(zoneGCPs));
+      } catch (e) {
+        console.warn('Storage write warning:', e);
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 7. INTERACTIVE CANVAS PAN / ZOOM / PINCH ENGINE
+     * ============================================================================
+     */
+    const canvas = document.getElementById('map-canvas');
+    const ctx = canvas.getContext('2d');
+    const viewport = document.getElementById('map-viewport');
+
+    function resizeCanvas() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = viewport.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function fitMapToScreen() {
+      const rect = viewport.getBoundingClientRect();
+      const mapW = state.mapSource.width || MAP_W;
+      const mapH = state.mapSource.height || MAP_H;
+      const scaleX = (rect.width * 0.94) / mapW;
+      const scaleY = (rect.height * 0.82) / mapH;
+      state.camera.scale = Math.min(scaleX, scaleY);
+      state.camera.x = (rect.width - mapW * state.camera.scale) / 2;
+      state.camera.y = (rect.height - mapH * state.camera.scale) / 2 + 12;
+      state.followUser = false;
+    }
+
+    function centerOnPixel(px, py, targetScale = null) {
+      const rect = viewport.getBoundingClientRect();
+      if (targetScale !== null) {
+        state.camera.scale = Math.max(0.25, Math.min(4.5, targetScale));
+      }
+      state.camera.x = rect.width / 2 - px * state.camera.scale;
+      state.camera.y = rect.height / 2 - py * state.camera.scale;
+    }
+
+    function screenToMapPixel(clientX, clientY) {
+      const rect = viewport.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      return {
+        px: (sx - state.camera.x) / state.camera.scale,
+        py: (sy - state.camera.y) / state.camera.scale
+      };
+    }
+
+    // Pointer & Multi-touch Pinch Gesture Tracking
+    let activePointers = new Map();
+    let lastPanPoint = null;
+    let lastPinchDist = null;
+    let pointerDownPos = null;
+    let lastTapTime = 0;
+
+    viewport.addEventListener('pointerdown', (e) => {
+      viewport.setPointerCapture(e.pointerId);
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      pointerDownPos = { x: e.clientX, y: e.clientY };
+
+      if (activePointers.size === 1) {
+        lastPanPoint = { x: e.clientX, y: e.clientY };
+      } else if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      }
+    });
+
+    viewport.addEventListener('pointermove', (e) => {
+      if (!activePointers.has(e.pointerId)) return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size === 1 && lastPanPoint) {
+        const dx = e.clientX - lastPanPoint.x;
+        const dy = e.clientY - lastPanPoint.y;
+        if (Math.hypot(dx, dy) > 2) {
+          state.followUser = false;
+        }
+        state.camera.x += dx;
+        state.camera.y += dy;
+        lastPanPoint = { x: e.clientX, y: e.clientY };
+      } else if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+
+        if (lastPinchDist && lastPinchDist > 0) {
+          const factor = dist / lastPinchDist;
+          zoomAtPoint(midX, midY, factor);
+        }
+        lastPinchDist = dist;
+        state.followUser = false;
+      }
+    });
+
+    viewport.addEventListener('pointerup', (e) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) lastPinchDist = null;
+      if (activePointers.size === 1) {
+        const remaining = Array.from(activePointers.values())[0];
+        lastPanPoint = { x: remaining.x, y: remaining.y };
+      } else {
+        lastPanPoint = null;
+      }
+
+      // Check for clean tap (no drag)
+      if (pointerDownPos && Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) < 8) {
+        handleMapTap(e.clientX, e.clientY);
+      }
+      pointerDownPos = null;
+    });
+
+    viewport.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.14 : 0.88;
+      zoomAtPoint(e.clientX, e.clientY, factor);
+      state.followUser = false;
+    }, { passive: false });
+
+    function zoomAtPoint(clientX, clientY, factor) {
+      const rect = viewport.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const newScale = Math.max(0.25, Math.min(4.5, state.camera.scale * factor));
+      const actualFactor = newScale / state.camera.scale;
+
+      state.camera.x = sx - (sx - state.camera.x) * actualFactor;
+      state.camera.y = sy - (sy - state.camera.y) * actualFactor;
+      state.camera.scale = newScale;
+    }
+
+    function handleMapTap(clientX, clientY) {
+      const now = Date.now();
+      const mapPt = screenToMapPixel(clientX, clientY);
+
+      // If in Calibration "Pick on Map" Mode, capture exact pixel coordinates
+      if (state.pickMapMode) {
+        state.pickedPixel = {
+          px: Math.round(mapPt.px),
+          py: Math.round(mapPt.py)
+        };
+        state.pickMapMode = false;
+        document.getElementById('calibration-banner').classList.add('hidden');
+        document.getElementById('gcp-px-input').value = `${state.pickedPixel.px}, ${state.pickedPixel.py}`;
+        openDrawer('drawer-calibrate');
+        showToast(`Captured map point (${state.pickedPixel.px}, ${state.pickedPixel.py})`);
+        return;
+      }
+
+      // Double-tap to zoom in smoothly
+      if (now - lastTapTime < 280) {
+        zoomAtPoint(clientX, clientY, 1.65);
+        state.followUser = false;
+      }
+      lastTapTime = now;
+    }
+
+    /**
+     * ============================================================================
+     * 8. REAL-TIME HTML5 GEOLOCATION + COMPASS HEADING + WALK SIMULATOR
+     * ============================================================================
+     */
+    let geoWatchId = null;
+
+    function startRealTimeGPS() {
+      if (!('geolocation' in navigator)) {
+        updateGPSStatusBadge('No GPS API', 'amber');
+        return;
+      }
+
+      geoWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          if (state.simMode) return; // Ignore hardware GPS while demo walk simulator is active
+
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          const accFeet = Math.round((pos.coords.accuracy || 5) * 3.28084);
+          const heading = pos.coords.heading !== null && !isNaN(pos.coords.heading)
+            ? pos.coords.heading
+            : state.userLocation.heading;
+
+          state.userLocation.lat = lat;
+          state.userLocation.lng = lng;
+          state.userLocation.accuracyFeet = accFeet;
+          state.userLocation.heading = heading;
+          state.userLocation.hasLiveFix = true;
+
+          // Check distance from JHU APL Laurel Campus center (39.1635, -76.8980)
+          const distFromCampusFt = haversineFeet(lat, lng, 39.1635, -76.8980);
+          state.userLocation.isOffCampus = distFromCampusFt > 9500; // > ~1.8 miles away
+
+          // Auto-switch zone profile if on Montpelier or South Campus
+          if (!state.userLocation.isOffCampus) {
+            autoDetectZoneProfile(lat, lng);
+          }
+
+          updateTelemetryUI();
+        },
+        (err) => {
+          console.warn('GPS watch warning:', err.message);
+          if (!state.simMode) {
+            updateGPSStatusBadge('GPS Permission Needed', 'amber');
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 0,
+          timeout: 10000
+        }
+      );
+    }
+
+    // DeviceOrientation for real-time phone compass cone
+    window.addEventListener('deviceorientation', (e) => {
+      if (state.simMode) return;
+      let compassHeading = null;
+      if (typeof e.webkitCompassHeading === 'number') {
+        compassHeading = e.webkitCompassHeading;
+      } else if (e.alpha !== null) {
+        compassHeading = (360 - e.alpha) % 360;
+      }
+      if (compassHeading !== null && !isNaN(compassHeading)) {
+        state.userLocation.heading = compassHeading;
+      }
+    });
+
+    function autoDetectZoneProfile(lat, lng) {
+      let target = 'main';
+      if (lng > -76.8935) {
+        target = 'montpelier';
+      } else if (lat < 39.1604) {
+        target = 'south';
+      }
+      if (target !== state.activeProfile) {
+        switchZoneProfile(target);
+      }
+    }
+
+    function switchZoneProfile(profileKey) {
+      state.activeProfile = profileKey;
+      document.getElementById('zone-profile-select').value = profileKey;
+      affineSolver.fitLeastSquares(zoneGCPs[profileKey]);
+      document.getElementById('affine-rmse-badge').textContent = `Fit ±${affineSolver.rmseFeet}ft`;
+      renderGCPList();
+    }
+
+    function updateGPSStatusBadge(text, color) {
+      const badge = document.getElementById('gps-badge');
+      const dot = document.getElementById('gps-dot-indicator');
+      const label = document.getElementById('gps-status-text');
+      label.textContent = text;
+
+      badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ';
+      dot.className = 'w-1.5 h-1.5 rounded-full ';
+
+      if (color === 'emerald') {
+        badge.className += 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30';
+        dot.className += 'bg-emerald-500 animate-pulse';
+      } else if (color === 'indigo') {
+        badge.className += 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30';
+        dot.className += 'bg-indigo-500 animate-ping';
+      } else {
+        badge.className += 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30';
+        dot.className += 'bg-amber-500 animate-pulse';
+      }
+    }
+
+    function updateTelemetryUI() {
+      const { lat, lng, accuracyFeet, isOffCampus, hasLiveFix } = state.userLocation;
+      const latDir = lat >= 0 ? 'N' : 'S';
+      const lngDir = lng >= 0 ? 'E' : 'W';
+      document.getElementById('coords-readout').textContent =
+        `${Math.abs(lat).toFixed(6)}° ${latDir}, ${Math.abs(lng).toFixed(6)}° ${lngDir}`;
+
+      if (state.simMode) {
+        updateGPSStatusBadge(`Sim GPS: ±${accuracyFeet} ft`, 'indigo');
+      } else if (hasLiveFix && isOffCampus) {
+        updateGPSStatusBadge(`Off-Campus (±${accuracyFeet} ft)`, 'amber');
+      } else if (hasLiveFix) {
+        const label = accuracyFeet <= 20 ? `High Precision: ±${accuracyFeet} ft` : `GPS Lock: ±${accuracyFeet} ft`;
+        updateGPSStatusBadge(label, accuracyFeet <= 25 ? 'emerald' : 'amber');
+      }
+
+      // Update active wayfinding target distance & bearing if set
+      if (state.selectedTarget) {
+        const distFt = Math.round(haversineFeet(lat, lng, state.selectedTarget.lat, state.selectedTarget.lng));
+        const brg = Math.round(calculateBearing(lat, lng, state.selectedTarget.lat, state.selectedTarget.lng));
+        const card = bearingToCardinal(brg);
+        const distDisplay = distFt >= 5280
+          ? `${(distFt / 5280).toFixed(2)} mi`
+          : `${distFt.toLocaleString()} ft`;
+        document.getElementById('wayfinding-name').textContent = state.selectedTarget.name;
+        document.getElementById('wayfinding-dist').textContent = `${distDisplay} • ${card} (${brg}°)`;
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 9. 60FPS CANVAS RENDER LOOP (MAP + WAYFINDING LINE + GCP PINS + GPS PUCK)
+     * ============================================================================
+     */
+    function renderLoop(timestamp) {
+      const rect = viewport.getBoundingClientRect();
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      // Follow user smoothly if toggled
+      const userMapPt = affineSolver.latLngToPixel(state.userLocation.lat, state.userLocation.lng);
+      if (state.followUser && (state.simMode || (state.userLocation.hasLiveFix && !state.userLocation.isOffCampus))) {
+        const targetX = rect.width / 2 - userMapPt.px * state.camera.scale;
+        const targetY = rect.height / 2 - userMapPt.py * state.camera.scale;
+        state.camera.x += (targetX - state.camera.x) * 0.14;
+        state.camera.y += (targetY - state.camera.y) * 0.14;
+      }
+
+      ctx.save();
+      ctx.translate(state.camera.x, state.camera.y);
+      ctx.scale(state.camera.scale, state.camera.scale);
+
+      // 1. Draw Full-Resolution APL Campus Map
+      ctx.drawImage(state.mapSource, 0, 0);
+
+      // 2. Draw Calibration GCP Pins (if enabled)
+      if (state.showGCPs) {
+        const gcps = zoneGCPs[state.activeProfile] || [];
+        gcps.forEach((gcp, idx) => {
+          ctx.save();
+          ctx.translate(gcp.px, gcp.py);
+          const invS = 1 / state.camera.scale;
+          ctx.scale(invS, invS);
+
+          // Crosshair pin
+          ctx.strokeStyle = '#10b981';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, 7, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = '#059669';
+          ctx.beginPath();
+          ctx.arc(0, 0, 3, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (state.camera.scale > 0.55) {
+            ctx.font = '700 10px Inter, sans-serif';
+            const tag = `GCP ${idx + 1}`;
+            const w = ctx.measureText(tag).width + 10;
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.beginPath();
+            ctx.roundRect(-w / 2, -24, w, 15, 4);
+            ctx.fill();
+            ctx.fillStyle = '#6ee7b7';
+            ctx.textAlign = 'center';
+            ctx.fillText(tag, 0, -13);
+          }
+          ctx.restore();
+        });
+      }
+
+      // 3. Draw Selected Wayfinding Destination Pin & Dashed Bearing Line
+      if (state.selectedTarget) {
+        const tgtPt = affineSolver.latLngToPixel(state.selectedTarget.lat, state.selectedTarget.lng);
+
+        // Dashed vector line from User GPS to Target Building
+        if (state.simMode || (state.userLocation.hasLiveFix && !state.userLocation.isOffCampus)) {
+          ctx.save();
+          ctx.strokeStyle = '#2563eb';
+          ctx.lineWidth = 4 / state.camera.scale;
+          ctx.setLineDash([10 / state.camera.scale, 8 / state.camera.scale]);
+          ctx.beginPath();
+          ctx.moveTo(userMapPt.px, userMapPt.py);
+          ctx.lineTo(tgtPt.px, tgtPt.py);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Destination Marker
+        ctx.save();
+        ctx.translate(tgtPt.px, tgtPt.py);
+        const invS = 1 / state.camera.scale;
+        ctx.scale(invS, invS);
+
+        const bounce = Math.sin(timestamp / 220) * 3;
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.arc(0, -16 + bounce, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-9, -11 + bounce);
+        ctx.lineTo(9, -11 + bounce);
+        ctx.lineTo(0, 0 + bounce);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, -16 + bounce, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 4. Draw Live GPS Location Puck + Accuracy Circle + Compass Cone
+      const showUserPuck = state.simMode || (state.userLocation.hasLiveFix && !state.userLocation.isOffCampus);
+      if (showUserPuck) {
+        const pxPerFt = affineSolver.getPixelsPerFoot(state.userLocation.lat);
+        const accRadiusMapPx = Math.max(8, state.userLocation.accuracyFeet * pxPerFt);
+
+        ctx.save();
+        ctx.translate(userMapPt.px, userMapPt.py);
+
+        // Accuracy Radius Circle (scaled to real campus feet!)
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
+        ctx.strokeStyle = 'rgba(37, 99, 235, 0.55)';
+        ctx.lineWidth = 1.5 / state.camera.scale;
+        ctx.beginPath();
+        ctx.arc(0, 0, accRadiusMapPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Screen-space constant size for crisp GPS dot & heading cone
+        const invS = 1 / state.camera.scale;
+        ctx.scale(invS, invS);
+
+        // Compass Heading Cone
+        ctx.save();
+        ctx.rotate((state.userLocation.heading * Math.PI) / 180);
+        const coneGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, 46);
+        coneGrad.addColorStop(0, 'rgba(37, 99, 235, 0.55)');
+        coneGrad.addColorStop(1, 'rgba(37, 99, 235, 0)');
+        ctx.fillStyle = coneGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, 46, -Math.PI / 2 - 0.45, -Math.PI / 2 + 0.45);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Pulsing Radar Halo
+        const pulsePhase = (timestamp % 2000) / 2000;
+        ctx.strokeStyle = `rgba(37, 99, 235, ${1 - pulsePhase})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9 + pulsePhase * 22, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Core Blue GPS Dot with White Halo
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = state.simMode ? '#4f46e5' : '#2563eb';
+        ctx.beginPath();
+        ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Floating Precision Tag above Puck
+        const tagText = `±${state.userLocation.accuracyFeet} ft`;
+        ctx.font = '700 10px JetBrains Mono, monospace';
+        const tw = ctx.measureText(tagText).width + 10;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(-tw / 2, 14, tw, 16, 5);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(tagText, 0, 25);
+
+        ctx.restore();
+      }
+
+      ctx.restore();
+      requestAnimationFrame(renderLoop);
+    }
+
+    /**
+     * ============================================================================
+     * 10. UI CONTROLLERS: BUILDING DIRECTORY, CALIBRATION & WALK SIMULATOR
+     * ============================================================================
+     */
+    function showToast(msg) {
+      const box = document.getElementById('toast-box');
+      document.getElementById('toast-message').textContent = msg;
+      box.classList.remove('hidden');
+      clearTimeout(box._timer);
+      box._timer = setTimeout(() => box.classList.add('hidden'), 2800);
+    }
+
+    function openDrawer(id) {
+      ['drawer-buildings', 'drawer-calibrate', 'drawer-pwa'].forEach(d => {
+        document.getElementById(d).classList.add('hidden');
+      });
+      document.getElementById(id).classList.remove('hidden');
+    }
+
+    function closeAllDrawers() {
+      ['drawer-buildings', 'drawer-calibrate', 'drawer-pwa'].forEach(d => {
+        document.getElementById(d).classList.add('hidden');
+      });
+    }
+
+    document.querySelectorAll('.close-drawer-btn').forEach(btn => {
+      btn.addEventListener('click', closeAllDrawers);
+    });
+
+    // Building Quick-Search Rendering
+    function renderBuildingList(filter = '') {
+      const container = document.getElementById('building-list-container');
+      const q = filter.trim().toLowerCase();
+      const filtered = APL_BUILDINGS.filter(b =>
+        b.name.toLowerCase().includes(q) || b.zone.toLowerCase().includes(q)
+      );
+
+      container.innerHTML = filtered.map(b => {
+        const distFt = Math.round(haversineFeet(state.userLocation.lat, state.userLocation.lng, b.lat, b.lng));
+        const brg = Math.round(calculateBearing(state.userLocation.lat, state.userLocation.lng, b.lat, b.lng));
+        const distLabel = distFt > 5280 ? `${(distFt / 5280).toFixed(1)} mi` : `${distFt.toLocaleString()} ft`;
+
+        return `
+          <button data-bldg-id="${b.id}" class="select-bldg-btn w-full text-left p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/80 hover:bg-blue-50 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-3 transition active:scale-[0.99]">
+            <div>
+              <div class="text-sm font-bold text-slate-900 dark:text-white">${b.name}</div>
+              <div class="text-xs text-slate-500 dark:text-slate-400">${b.zone}</div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-xs font-mono font-bold text-blue-600 dark:text-blue-400">${distLabel}</div>
+              <div class="text-[10px] font-mono text-slate-400">${bearingToCardinal(brg)} (${brg}°)</div>
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      container.querySelectorAll('.select-bldg-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const b = APL_BUILDINGS.find(item => item.id === btn.dataset.bldgId);
+          if (!b) return;
+          if (b.profile !== state.activeProfile) {
+            switchZoneProfile(b.profile);
+          }
+          state.selectedTarget = b;
+          state.followUser = false;
+          const pt = affineSolver.latLngToPixel(b.lat, b.lng);
+          centerOnPixel(pt.px, pt.py, 1.15);
+          document.getElementById('wayfinding-pill').classList.remove('hidden');
+          updateTelemetryUI();
+          closeAllDrawers();
+          showToast(`Navigating to ${b.name}`);
+        });
+      });
+    }
+
+    // Calibration GCP List Rendering
+    function renderGCPList() {
+      const gcps = zoneGCPs[state.activeProfile] || [];
+      document.getElementById('gcp-count').textContent = gcps.length;
+      const profileNames = { main: 'Main Campus', south: 'South Campus', montpelier: 'Montpelier Campus' };
+      document.getElementById('gcp-zone-label').textContent = profileNames[state.activeProfile];
+
+      const container = document.getElementById('gcp-list-container');
+      container.innerHTML = gcps.map((g, i) => `
+        <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+              <span class="text-emerald-500 font-mono mr-1">#${i + 1}</span>${g.name}
+            </div>
+            <div class="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+              Map (${g.px}, ${g.py}) ↔ (${g.lat.toFixed(6)}, ${g.lng.toFixed(6)})
+            </div>
+          </div>
+          ${gcps.length > 3 ? `
+            <button data-gcp-id="${g.id}" class="delete-gcp-btn px-2 py-1 rounded-lg bg-rose-500/10 text-rose-500 text-[11px] font-bold hover:bg-rose-500/20">
+              Remove
+            </button>
+          ` : `<span class="text-[10px] font-semibold text-slate-400 px-1.5">Min 3</span>`}
+        </div>
+      `).join('');
+
+      container.querySelectorAll('.delete-gcp-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.gcpId;
+          zoneGCPs[state.activeProfile] = zoneGCPs[state.activeProfile].filter(item => item.id !== id);
+          affineSolver.fitLeastSquares(zoneGCPs[state.activeProfile]);
+          document.getElementById('affine-rmse-badge').textContent = `Fit ±${affineSolver.rmseFeet}ft`;
+          saveGCPsToStorage();
+          renderGCPList();
+          showToast('Removed GCP & updated Affine fit');
+        });
+      });
+    }
+
+    // Calibration Event Handlers
+    document.getElementById('start-pick-map-btn').addEventListener('click', () => {
+      closeAllDrawers();
+      state.pickMapMode = true;
+      document.getElementById('calibration-banner').classList.remove('hidden');
+    });
+
+    document.getElementById('cancel-pick-btn').addEventListener('click', () => {
+      state.pickMapMode = false;
+      document.getElementById('calibration-banner').classList.add('hidden');
+      openDrawer('drawer-calibrate');
+    });
+
+    document.getElementById('snap-current-gps-btn').addEventListener('click', () => {
+      const { lat, lng } = state.userLocation;
+      document.getElementById('gcp-latlng-input').value = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+      showToast('Snapped current GPS coordinates');
+    });
+
+    document.getElementById('save-gcp-btn').addEventListener('click', () => {
+      const pxVal = document.getElementById('gcp-px-input').value.trim();
+      const latLngVal = document.getElementById('gcp-latlng-input').value.trim();
+      const nameVal = document.getElementById('gcp-name-input').value.trim() || `Field Pin ${zoneGCPs[state.activeProfile].length + 1}`;
+
+      const pxParts = pxVal.split(',').map(s => parseFloat(s.trim()));
+      const llParts = latLngVal.split(',').map(s => parseFloat(s.trim()));
+
+      if (pxParts.length !== 2 || isNaN(pxParts[0]) || isNaN(pxParts[1])) {
+        showToast('Please tap "Pick on Map" first');
+        return;
+      }
+      if (llParts.length !== 2 || isNaN(llParts[0]) || isNaN(llParts[1])) {
+        showToast('Enter valid Lat, Lng or tap "Snap My GPS"');
+        return;
+      }
+
+      zoneGCPs[state.activeProfile].push({
+        id: 'gcp_' + Date.now(),
+        name: nameVal,
+        px: Math.round(pxParts[0]),
+        py: Math.round(pxParts[1]),
+        lat: llParts[0],
+        lng: llParts[1]
+      });
+
+      affineSolver.fitLeastSquares(zoneGCPs[state.activeProfile]);
+      document.getElementById('affine-rmse-badge').textContent = `Fit ±${affineSolver.rmseFeet}ft`;
+      saveGCPsToStorage();
+      renderGCPList();
+
+      document.getElementById('gcp-px-input').value = '';
+      document.getElementById('gcp-name-input').value = '';
+      showToast(`Calibrated! Residual error ±${affineSolver.rmseFeet} ft`);
+    });
+
+    document.getElementById('reset-zone-gcps-btn').addEventListener('click', () => {
+      zoneGCPs[state.activeProfile] = JSON.parse(JSON.stringify(DEFAULT_ZONE_GCPS[state.activeProfile]));
+      affineSolver.fitLeastSquares(zoneGCPs[state.activeProfile]);
+      document.getElementById('affine-rmse-badge').textContent = `Fit ±${affineSolver.rmseFeet}ft`;
+      saveGCPsToStorage();
+      renderGCPList();
+      showToast('Restored baseline campus GCPs');
+    });
+
+    // Bottom Navigation & Top HUD Event Listeners
+    document.getElementById('nav-buildings-btn').addEventListener('click', () => {
+      renderBuildingList(document.getElementById('building-search-input').value);
+      openDrawer('drawer-buildings');
+    });
+
+    document.getElementById('building-search-input').addEventListener('input', (e) => {
+      renderBuildingList(e.target.value);
+    });
+
+    document.getElementById('nav-calibrate-btn').addEventListener('click', () => {
+      renderGCPList();
+      openDrawer('drawer-calibrate');
+    });
+
+    document.getElementById('open-pwa-btn').addEventListener('click', () => {
+      openDrawer('drawer-pwa');
+    });
+
+    document.getElementById('zone-profile-select').addEventListener('change', (e) => {
+      switchZoneProfile(e.target.value);
+      showToast(`Switched calibration profile: ${e.target.options[e.target.selectedIndex].text}`);
+    });
+
+    document.getElementById('clear-wayfinding-btn').addEventListener('click', () => {
+      state.selectedTarget = null;
+      document.getElementById('wayfinding-pill').classList.add('hidden');
+    });
+
+    // Toggle GCP Pins Visibility
+    document.getElementById('nav-pins-toggle-btn').addEventListener('click', () => {
+      state.showGCPs = !state.showGCPs;
+      document.getElementById('nav-pins-label').textContent = state.showGCPs ? 'Pins: On' : 'Pins: Off';
+    });
+
+    // Walk Simulator Toggle & D-Pad Movement
+    function toggleSimulator(forceState = null) {
+      state.simMode = forceState !== null ? forceState : !state.simMode;
+      const panel = document.getElementById('sim-joystick-panel');
+      const label = document.getElementById('nav-sim-label');
+
+      if (state.simMode) {
+        panel.classList.remove('hidden');
+        label.textContent = 'Sim: On';
+        state.userLocation.accuracyFeet = 11;
+        state.userLocation.isOffCampus = false;
+        state.followUser = true;
+        const pt = affineSolver.latLngToPixel(state.userLocation.lat, state.userLocation.lng);
+        centerOnPixel(pt.px, pt.py, 1.05);
+        updateTelemetryUI();
+        showToast('Walk Simulator Active • Use D-Pad or Jump Presets');
+      } else {
+        panel.classList.add('hidden');
+        label.textContent = 'Simulate';
+        updateTelemetryUI();
+        showToast('Returned to Live Hardware GPS');
+      }
+    }
+
+    document.getElementById('nav-sim-btn').addEventListener('click', () => toggleSimulator());
+    document.getElementById('stop-sim-btn').addEventListener('click', () => toggleSimulator(false));
+
+    document.querySelectorAll('.sim-step-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.simMode) toggleSimulator(true);
+        const dir = btn.dataset.dir;
+        const stepFeet = 15; // 15 feet per step
+        const dLat = stepFeet / 364567.2;
+        const dLng = stepFeet / (364567.2 * Math.cos((state.userLocation.lat * Math.PI) / 180));
+
+        if (dir === 'N') { state.userLocation.lat += dLat; state.userLocation.heading = 0; }
+        if (dir === 'S') { state.userLocation.lat -= dLat; state.userLocation.heading = 180; }
+        if (dir === 'E') { state.userLocation.lng += dLng; state.userLocation.heading = 90; }
+        if (dir === 'W') { state.userLocation.lng -= dLng; state.userLocation.heading = 270; }
+
+        autoDetectZoneProfile(state.userLocation.lat, state.userLocation.lng);
+        state.followUser = true;
+        updateTelemetryUI();
+      });
+    });
+
+    document.getElementById('sim-preset-select').addEventListener('change', (e) => {
+      const preset = SIM_PRESETS[e.target.value];
+      if (!preset) return;
+      if (!state.simMode) toggleSimulator(true);
+      state.userLocation.lat = preset.lat;
+      state.userLocation.lng = preset.lng;
+      state.userLocation.accuracyFeet = 11;
+      switchZoneProfile(preset.profile);
+      state.followUser = true;
+      const pt = affineSolver.latLngToPixel(preset.lat, preset.lng);
+      centerOnPixel(pt.px, pt.py, 1.15);
+      updateTelemetryUI();
+      showToast(`Simulated position: ${preset.label}`);
+      e.target.value = '';
+    });
+
+    // Right Floating Zoom & Center Controls
+    document.getElementById('zoom-in-btn').addEventListener('click', () => {
+      const rect = viewport.getBoundingClientRect();
+      zoomAtPoint(rect.width / 2, rect.height / 2, 1.35);
+    });
+
+    document.getElementById('zoom-out-btn').addEventListener('click', () => {
+      const rect = viewport.getBoundingClientRect();
+      zoomAtPoint(rect.width / 2, rect.height / 2, 0.74);
+    });
+
+    document.getElementById('reset-view-btn').addEventListener('click', fitMapToScreen);
+
+    document.getElementById('center-me-btn').addEventListener('click', () => {
+      if (!state.simMode && state.userLocation.isOffCampus) {
+        showToast('You are currently off-campus. Enable "Simulate" to test on-map!');
+        return;
+      }
+      state.followUser = true;
+      const pt = affineSolver.latLngToPixel(state.userLocation.lat, state.userLocation.lng);
+      centerOnPixel(pt.px, pt.py, Math.max(state.camera.scale, 1.1));
+      showToast('Centered on live GPS position');
+    });
+
+    // Dark / Light Theme Toggle
+    function applyTheme(theme) {
+      if (theme === 'light') {
+        document.documentElement.classList.remove('dark');
+      } else {
+        document.documentElement.classList.add('dark');
+      }
+      localStorage.setItem(STORAGE_KEY_THEME, theme);
+    }
+
+    applyTheme(localStorage.getItem(STORAGE_KEY_THEME) || 'dark');
+    document.getElementById('toggle-theme-btn').addEventListener('click', () => {
+      const isDark = document.documentElement.classList.contains('dark');
+      applyTheme(isDark ? 'light' : 'dark');
+    });
+
+    // Custom Map Image Upload
+    document.getElementById('custom-map-upload').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          state.mapSource = img;
+          fitMapToScreen();
+          closeAllDrawers();
+          showToast('Loaded custom campus map image');
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById('restore-default-map-btn').addEventListener('click', () => {
+      state.mapSource = buildEmbeddedAPLMapCanvas();
+      fitMapToScreen();
+      closeAllDrawers();
+      showToast('Restored built-in JHU APL Campus Map');
+    });
+
+    // Initialize Viewport & Start Real-Time GPS + Render Loop
+    window.addEventListener('resize', resizeCanvas);
+    window.onload = () => {
+      resizeCanvas();
+      fitMapToScreen();
+      updateTelemetryUI();
+      startRealTimeGPS();
+      requestAnimationFrame(renderLoop);
+    };
+  </script>
+</body>
+</html>
